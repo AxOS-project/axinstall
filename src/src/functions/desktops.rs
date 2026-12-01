@@ -43,33 +43,23 @@ fn install_kde() {
 
 fn install_sleex() {
     install(vec![
-        // Hyprland stuff
-            String::from("hyprland"),
-            String::from("hyprlang"),
-            String::from("hyprcursor"),
-            String::from("hyprutils"),
-            String::from("hyprlock"),
-            String::from("hyprpicker"),
-            String::from("hyprwayland-scanner"),
-            // AxOS stuff
-            String::from("sleex"),
-            String::from("sleex-optional"),
+        // AxOS stuff
+        String::from("sleex"),
 
-            // Other stuff
-            String::from("fastfetch"),
-            String::from("firefox"),
-            String::from("pipewire-pulse"),
-            String::from("papirus-icon-theme"),
-            String::from("inxi"),
-            String::from("power-profiles-daemon"),
-            String::from("fwupd"),
-            String::from("gnome-autoar"),
-            String::from("gnome-system-monitor"),
-            String::from("baobab"),
-            String::from("gparted"),
-            String::from("gnome-calculator"),
-            String::from("loupe"),
-            String::from("nwg-displays") ], true);
+        // Other stuff
+        String::from("fastfetch"),
+        String::from("firefox"),
+        String::from("pipewire-pulse"),
+        String::from("papirus-icon-theme"),
+        String::from("inxi"),
+        String::from("power-profiles-daemon"),
+        String::from("fwupd"),
+        String::from("gnome-autoar"),
+        String::from("gnome-system-monitor"),
+        String::from("baobab"),
+        String::from("gparted"),
+        String::from("gnome-calculator"),
+        String::from("loupe"),
     enable_dm("sddm");
     set_sddm_sleex_default();
 }

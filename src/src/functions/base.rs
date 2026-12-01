@@ -63,7 +63,7 @@ pub fn install_base_packages(kernel: String, secure_boot: bool) {
         String::from("axctl"),
         // Extra goodies
         String::from("fastfetch"), // stable now contains the AxOS ASCII logo
-        String::from("axos/plymouth"),
+        String::from("plymouth"),
         String::from("plymouth-theme-axos"),
         // Fonts
         String::from("noto-fonts"),
@@ -197,7 +197,7 @@ pub fn genfstab() {
 /// 
 /// Then, it will use `grub-install` to install the grub in the efidir, provided as an arg to this function.
 pub fn install_bootloader_efi(efidir: PathBuf, secure_boot: bool) {
-    install::install(vec![String::from("axos/grub"), String::from("efibootmgr"), String::from("os-prober")], true);
+    install::install(vec![String::from("grub"), String::from("efibootmgr"), String::from("os-prober")], true);
     let raw = efidir.to_string_lossy();
     let trimmed = raw.trim_start_matches("/mnt").trim_start_matches('/');
     let efi_str = format!("/{}", trimmed.trim_end_matches('/'));
@@ -251,7 +251,7 @@ pub fn install_bootloader_efi(efidir: PathBuf, secure_boot: bool) {
 
 /// Install GRUB in legacy BIOS mode
 pub fn install_bootloader_legacy(device: PathBuf) {
-    install::install(vec![String::from("axos/grub"), String::from("os-prober")], true);
+    install::install(vec![String::from("grub"), String::from("os-prober")], true);
     if !device.exists() {
         crash(format!("The device {device:?} does not exist"), 1);
     }
