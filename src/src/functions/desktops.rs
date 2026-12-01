@@ -60,6 +60,7 @@ fn install_sleex() {
         String::from("gparted"),
         String::from("gnome-calculator"),
         String::from("loupe"),
+    ], true);
     enable_dm("sddm");
     set_sddm_sleex_default();
 }
