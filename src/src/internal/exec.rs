@@ -5,6 +5,10 @@ use std::process::Command;
 /// This is a thin wrapper around [`std::process::Command::status`] that runs
 /// the given command with the provided arguments.
 pub fn exec(command: &str, args: Vec<String>) -> Result<std::process::ExitStatus, std::io::Error> {
+    #[cfg(test)]
+    if crate::test::mock::is_enabled() {
+        return crate::test::mock::run(command, &args);
+    }
     let returncode = Command::new(command).args(args).status();
     returncode
 }
@@ -17,6 +21,10 @@ pub fn exec(command: &str, args: Vec<String>) -> Result<std::process::ExitStatus
 /// println!("Output: {}", output);
 /// ```
 pub fn exec_output(command: &str, args: Vec<String>) -> Result<String, std::io::Error> {
+    #[cfg(test)]
+    if crate::test::mock::is_enabled() {
+        return crate::test::mock::run_output(command, &args);
+    }
     let output = Command::new(command).args(args).output()?;
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     Ok(stdout)
@@ -34,6 +42,12 @@ pub fn exec_chroot(
     command: &str,
     args: Vec<String>,
 ) -> Result<std::process::ExitStatus, std::io::Error> {
+    #[cfg(test)]
+    if crate::test::mock::is_enabled() {
+        let mut chroot_args = vec![String::from(command)];
+        chroot_args.extend(args);
+        return crate::test::mock::run("chroot", &chroot_args);
+    }
     let returncode = Command::new("bash")
         .args([
             "-c",

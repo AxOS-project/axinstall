@@ -1,6 +1,6 @@
 // use crate::functions::partition::umount;
+use crate::internal::exec::exec;
 use crate::internal::*;
-use std::process::Command;
 
 
 
@@ -17,12 +17,14 @@ pub fn install(pkgs: Vec<String>, attempt_retries: bool) {
     if pkgs.is_empty() {
         return;
     }
+    let mut pacstrap_args = vec![String::from("/mnt")];
+    pacstrap_args.extend(pkgs.iter().cloned());
     if attempt_retries {
-        let result = retry(3, || Command::new("pacstrap").arg("/mnt").args(&pkgs).status());
+        let result = retry(3, || exec("pacstrap", pacstrap_args.clone()));
         exec_eval(result, &format!("Install packages {}", pkgs.join(", ")));
     } else {
         soft_exec_eval(
-            Command::new("pacstrap").arg("/mnt").args(&pkgs).status(),
+            exec("pacstrap", pacstrap_args),
             format!("Install packages {}", pkgs.join(", ")).as_str(),
         );
     }

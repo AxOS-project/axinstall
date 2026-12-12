@@ -16,6 +16,11 @@ fn main() {
     }));
     let opt: Opt = Opt::parse();
     logging::init(opt.verbose);
+    run(opt);
+}
+
+/// Runs the command selected on the command line.
+fn run(opt: Opt) {
     match opt.command {
         Command::Partition(args) => {
             let mut partitions = args.partitions;

@@ -1,15 +1,10 @@
 use crate::internal::exec::*;
 use crate::internal::*;
-use std::process::Command;
 
 pub fn new_user(username: &str, hasroot: bool, password: &str, do_hash_pass: bool, shell: &str) {
     let shell: &str = shell;
     let password_str = if do_hash_pass {
-        let hashed_pass = hash_pass(password).stdout;
-        match String::from_utf8(hashed_pass) {
-            Ok(v) => v,
-            Err(e) => panic!("Failed to hash password, invalid UTF-8 sequence {}", e),
-        }
+        hash_pass(password)
     } else {
         password.to_string()
     };
@@ -77,13 +72,12 @@ pub fn new_user(username: &str, hasroot: bool, password: &str, do_hash_pass: boo
         );
         files::create_file(&format!("/mnt/var/lib/AccountsService/users/{}", username));
         let session_line =
-            if std::path::Path::new("/mnt/usr/share/wayland-sessions/sleex.desktop").exists() {
+            if files::path_exists("/mnt/usr/share/wayland-sessions/sleex.desktop") {
                 "Session=sleex\n"
-            } else if std::path::Path::new("/mnt/usr/share/xsessions/theom.desktop").exists() {
+            } else if files::path_exists("/mnt/usr/share/xsessions/theom.desktop") {
                 "Session=theom\n"
-            } else if std::path::Path::new("/mnt/usr/share/wayland-sessions/plasma.desktop")
-                .exists()
-                || std::path::Path::new("/mnt/usr/share/xsessions/plasma.desktop").exists()
+            } else if files::path_exists("/mnt/usr/share/wayland-sessions/plasma.desktop")
+                || files::path_exists("/mnt/usr/share/xsessions/plasma.desktop")
             {
                 "Session=plasma\n"
             } else {
@@ -99,12 +93,12 @@ pub fn new_user(username: &str, hasroot: bool, password: &str, do_hash_pass: boo
     }
 }
 
-pub fn hash_pass(password: &str) -> std::process::Output {
-    let output = Command::new("openssl")
-        .args(["passwd", "-6", password])
-        .output()
-        .expect("Failed to hash password");
-    output
+pub fn hash_pass(password: &str) -> String {
+    exec_output(
+        "openssl",
+        vec![String::from("passwd"), String::from("-6"), String::from(password)],
+    )
+    .expect("Failed to hash password")
 }
 
 pub fn root_pass(root_pass: &str) {

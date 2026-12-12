@@ -7,8 +7,8 @@ use std::{path::PathBuf};
 /// This functions takes the kernel to install as an argument. 
 /// - eg: `install_base_packages("linux-zen")`.
 pub fn install_base_packages(kernel: String, secure_boot: bool) {
-    std::fs::create_dir_all("/mnt/etc").unwrap();
-    if std::path::Path::new("/etc/axos-version").exists() {
+    std::fs::create_dir_all(files::root_path("/mnt/etc")).unwrap();
+    if files::path_exists("/etc/axos-version") {
         files::copy_file("/etc/axos-version", "/mnt/etc/axos-version");
     }
 
@@ -123,7 +123,7 @@ pub fn install_base_packages(kernel: String, secure_boot: bool) {
         install::install(secure_boot_pkgs.iter().map(|s| s.to_string()).collect(), true);
     }
     files::copy_file("/etc/pacman.conf", "/mnt/etc/pacman.conf");
-    if !std::path::Path::new("/mnt/etc/pacman.d/chaotic-mirrorlist").exists() {
+    if !files::path_exists("/mnt/etc/pacman.d/chaotic-mirrorlist") {
         strip_chaotic_aur("/mnt/etc/pacman.conf");
     }
 
@@ -202,7 +202,7 @@ pub fn install_bootloader_efi(efidir: PathBuf, secure_boot: bool) {
     let trimmed = raw.trim_start_matches("/mnt").trim_start_matches('/');
     let efi_str = format!("/{}", trimmed.trim_end_matches('/'));
     let host_efi = format!("/mnt{}", efi_str);
-    if !std::path::Path::new(&host_efi).exists() {
+    if !files::path_exists(&host_efi) {
         crash(format!("The efidir {host_efi} doesn't exist"), 1);
     }
     let mut grub_args = vec![
@@ -252,7 +252,7 @@ pub fn install_bootloader_efi(efidir: PathBuf, secure_boot: bool) {
 /// Install GRUB in legacy BIOS mode
 pub fn install_bootloader_legacy(device: PathBuf) {
     install::install(vec![String::from("grub"), String::from("os-prober")], true);
-    if !device.exists() {
+    if !files::path_exists(&device.to_string_lossy()) {
         crash(format!("The device {device:?} does not exist"), 1);
     }
     let device = device.to_string_lossy().to_string();
@@ -281,6 +281,7 @@ pub fn install_bootloader_legacy(device: PathBuf) {
 }
 
 pub fn strip_chaotic_aur(pacman_conf_path: &str) {
+    let pacman_conf_path = &files::root_path(pacman_conf_path);
     if let Ok(content) = std::fs::read_to_string(pacman_conf_path) {
         let mut out = Vec::new();
         let mut in_chaotic = false;
@@ -308,9 +309,9 @@ pub fn strip_chaotic_aur(pacman_conf_path: &str) {
 
 pub fn configure_chaotic_aur(enable: bool) {
     let pacman_conf = "/mnt/etc/pacman.conf";
-    if !enable || !std::path::Path::new("/mnt/etc/pacman.d/chaotic-mirrorlist").exists() {
+    if !enable || !files::path_exists("/mnt/etc/pacman.d/chaotic-mirrorlist") {
         strip_chaotic_aur(pacman_conf);
-    } else if let Ok(content) = std::fs::read_to_string(pacman_conf) {
+    } else if let Ok(content) = std::fs::read_to_string(files::root_path(pacman_conf)) {
         if !content.contains("[chaotic-aur]") {
             let _ = files::append_file(
                 pacman_conf,
@@ -323,32 +324,32 @@ pub fn configure_chaotic_aur(enable: bool) {
 /// Copy some files from the live to the installation
 pub fn copy_live_config() {
     files::copy_file("/etc/pacman.conf", "/mnt/etc/pacman.conf");
-    if !std::path::Path::new("/mnt/etc/pacman.d/chaotic-mirrorlist").exists() {
+    if !files::path_exists("/mnt/etc/pacman.d/chaotic-mirrorlist") {
         strip_chaotic_aur("/mnt/etc/pacman.conf");
     }
-    if std::path::Path::new("/etc/axos-version").exists() {
+    if files::path_exists("/etc/axos-version") {
         files::copy_file("/etc/axos-version", "/mnt/etc/axos-version");
     }
-    if std::path::Path::new("/mnt/usr/bin/reload-releases").exists() {
+    if files::path_exists("/mnt/usr/bin/reload-releases") {
         soft_exec_eval(
             exec_chroot("/usr/bin/reload-releases", vec![]),
             "Reload AxOS release info",
         );
     }
-    std::fs::create_dir_all("/mnt/etc/sddm.conf.d").unwrap();
-    if std::path::Path::new("/etc/sddm.conf.d/settings.conf").exists() {
+    std::fs::create_dir_all(files::root_path("/mnt/etc/sddm.conf.d")).unwrap();
+    if files::path_exists("/etc/sddm.conf.d/settings.conf") {
         files::copy_file(
             "/etc/sddm.conf.d/settings.conf",
             "/mnt/etc/sddm.conf.d/settings.conf",
         );
     }
-    if std::path::Path::new("/etc/sddm.conf").exists() {
+    if files::path_exists("/etc/sddm.conf") {
         files::copy_file("/etc/sddm.conf", "/mnt/etc/sddm.conf");
     }
-    if std::path::Path::new("/etc/NetworkManager/system-connections").exists() {
+    if files::path_exists("/etc/NetworkManager/system-connections") {
         let _ = files::copy_dir(
-            "/etc/NetworkManager/system-connections/",
-            "/mnt/etc/NetworkManager/system-connections/",
+            files::root_path("/etc/NetworkManager/system-connections/"),
+            files::root_path("/mnt/etc/NetworkManager/system-connections/"),
         );
     }
 }
@@ -366,7 +367,7 @@ pub fn install_nvidia() {
     files::update_grub_cmdline("nvidia-drm.modeset", "nvidia-drm.modeset=1");
 
     // Apply initcpio modules
-    let mkinitcpio_content = std::fs::read_to_string("/mnt/etc/mkinitcpio.conf").unwrap_or_default();
+    let mkinitcpio_content = std::fs::read_to_string(files::root_path("/mnt/etc/mkinitcpio.conf")).unwrap_or_default();
     let mut mkinitcpio_conf_found = false;
     let mapped_lines: Vec<String> = mkinitcpio_content.lines().map(|line| {
         if line.trim_start().starts_with("MODULES=") && !line.trim_start().starts_with("#") {
@@ -382,7 +383,7 @@ pub fn install_nvidia() {
         final_lines.push("MODULES=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)".to_string());
     }
     let new_initcpio_content = final_lines.join("\n") + "\n";
-    std::fs::write("/mnt/etc/mkinitcpio.conf", new_initcpio_content).unwrap();
+    std::fs::write(files::root_path("/mnt/etc/mkinitcpio.conf"), new_initcpio_content).unwrap();
 
     exec_eval(
         exec_chroot("mkinitcpio", vec![String::from("-P")]),
@@ -399,7 +400,7 @@ pub fn install_nvidia() {
 
 /// Will enable swap (self explainatory)
 pub fn enable_swap(size: u64) {
-    let _ = std::fs::remove_file("/mnt/swapfile");
+    let _ = std::fs::remove_file(files::root_path("/mnt/swapfile"));
     let size_mb = size.to_string();
     exec_eval(
         exec(
