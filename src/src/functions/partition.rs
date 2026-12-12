@@ -110,7 +110,7 @@ pub fn partition(
     println!("{:?}", mode);
     match mode {
         PartitionMode::Auto => {
-            if !device.exists() {
+            if !files::path_exists(&device.to_string_lossy()) {
                 crash(format!("The device {device:?} doesn't exist"), 1);
             }
             log::debug!("automatically partitioning {device:?}");

@@ -4,25 +4,26 @@ use std::io::Write;
 
 
 pub fn init(verbosity: usize) {
-    let log_specification = match verbosity {
-        0 => LogSpecification::builder()
-            .default(LevelFilter::Info)
-            .build(),
-        1 => LogSpecification::builder()
-            .default(LevelFilter::Debug)
-            .build(),
-        _ => LogSpecification::builder()
-            .default(LevelFilter::Trace)
-            .build(),
-    };
+    let log_specification = LogSpecification::builder()
+        .default(level_for(verbosity))
+        .build();
     Logger::with(log_specification)
         .format(format_log_entry)
         .start()
         .unwrap();
 }
 
+/// Returns the log level for the number of `-v` flags given.
+pub(crate) fn level_for(verbosity: usize) -> LevelFilter {
+    match verbosity {
+        0 => LevelFilter::Info,
+        1 => LevelFilter::Debug,
+        _ => LevelFilter::Trace,
+    }
+}
+
 /// Formats a log entry with color
-fn format_log_entry(
+pub(crate) fn format_log_entry(
     w: &mut dyn Write,
     now: &mut DeferredNow,
     record: &log::Record,
