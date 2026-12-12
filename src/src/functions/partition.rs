@@ -84,7 +84,7 @@ pub fn split_partition(blockdevice: &str) -> (String, String) {
     (disk, num)
 }
 
-fn normalize_mountpoint(mp: &str) -> String {
+pub(crate) fn normalize_mountpoint(mp: &str) -> String {
     let trimmed = mp.trim();
     if trimmed.is_empty() || trimmed == "none" || trimmed == "/mnt/none" {
         return String::new();

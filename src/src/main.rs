@@ -3,6 +3,9 @@ mod functions;
 mod internal;
 mod logging;
 
+#[cfg(test)]
+mod test;
+
 use crate::args::{BootloaderSubcommand, Command, Opt, UsersSubcommand};
 use crate::functions::*;
 use clap::Parser;
