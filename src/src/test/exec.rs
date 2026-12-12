@@ -42,7 +42,7 @@ fn exec_output_fails_for_unknown_command() {
     assert!(result.is_err());
 }
 
-// ---------- soft_exec_eval / files_eval ----------
+//  soft_exec_eval / files_eval 
 // soft_exec_eval never exits the program, so every branch can be tested.
 
 #[test]
