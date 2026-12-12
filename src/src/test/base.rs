@@ -77,7 +77,7 @@ fn strip_chaotic_aur_ignores_missing_file() {
     assert!(!conf.exists());
 }
 
-// ---------- install_base_packages ----------
+// install_base_packages
 
 /// Returns the last `pacstrap /mnt base ...` command that was run.
 fn last_base_install() -> String {
@@ -147,7 +147,7 @@ fn install_base_packages_keeps_chaotic_when_mirrorlist_exists() {
     assert!(!mock::ran("pacstrap /mnt shim"));
 }
 
-// ---------- simple command wrappers ----------
+// simple command wrappers
 
 #[test]
 fn setup_archlinux_keyring_runs_pacman_key() {
@@ -188,7 +188,7 @@ fn genfstab_runs_genfstab() {
     );
 }
 
-// ---------- bootloader ----------
+// bootloader
 
 const LSM: &str = "lsm=landlock,lockdown,yama,integrity,apparmor,bpf";
 
@@ -247,7 +247,7 @@ fn install_bootloader_legacy_crashes_on_missing_device() {
     install_bootloader_legacy(PathBuf::from("/dev/sdz"));
 }
 
-// ---------- update_grub_cmdline ----------
+// update_grub_cmdline
 
 #[test]
 fn update_grub_cmdline_replaces_existing_key() {
@@ -296,7 +296,7 @@ fn update_grub_cmdline_adds_missing_line() {
     );
 }
 
-// ---------- chaotic AUR ----------
+//  chaotic AUR 
 
 #[test]
 fn configure_chaotic_aur_adds_section_once() {
@@ -332,7 +332,7 @@ fn configure_chaotic_aur_enabled_without_mirrorlist_strips_section() {
     assert_eq!(read_in_root(&root, "/mnt/etc/pacman.conf"), "[core]\n");
 }
 
-// ---------- copy_live_config ----------
+//  copy_live_config 
 
 #[test]
 fn copy_live_config_copies_all_existing_files() {
@@ -368,7 +368,7 @@ fn copy_live_config_with_minimal_live_system() {
     assert!(mock::commands().is_empty());
 }
 
-// ---------- nvidia ----------
+//  nvidia 
 
 const NVIDIA_MODULES: &str = "MODULES=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)";
 
@@ -405,7 +405,7 @@ fn install_nvidia_adds_modules_line_when_missing() {
     );
 }
 
-// ---------- swap ----------
+//  swap 
 
 #[test]
 fn enable_swap_creates_swapfile_and_fstab_entry() {
@@ -426,7 +426,7 @@ fn enable_swap_creates_swapfile_and_fstab_entry() {
     assert!(read_in_root(&root, "/mnt/etc/fstab").contains("/swapfile none swap defaults 0 0"));
 }
 
-// ---------- install (pacstrap) ----------
+//  install (pacstrap) 
 
 #[test]
 fn install_without_retries_does_not_crash_on_failure() {

@@ -47,7 +47,7 @@ fn split_partition_empty_string() {
     assert_eq!(num, "");
 }
 
-// ---------- normalize_mountpoint ----------
+//  normalize_mountpoint 
 
 #[test]
 fn normalize_root_variants_map_to_mnt() {
@@ -87,7 +87,7 @@ fn normalize_trims_whitespace() {
     assert_eq!(normalize_mountpoint("  /boot  "), "/mnt/boot");
 }
 
-// ---------- partition (auto mode, mocked) ----------
+//  partition (auto mode, mocked) 
 
 #[test]
 fn auto_partition_sata_with_efi() {
@@ -169,7 +169,7 @@ fn failing_command_unmounts_then_crashes() {
     assert!(mock::ran("umount /mnt/"));
 }
 
-// ---------- partition (manual mode, mocked) ----------
+//  partition (manual mode, mocked) 
 
 fn part(mountpoint: &str, blockdevice: &str, filesystem: &str) -> Partition {
     Partition::new(
@@ -207,7 +207,7 @@ fn manual_partition_formats_and_mounts_in_order() {
     assert!(!mock::ran("mkfs.ext4 -F /dev/sda3"));
 }
 
-// ---------- fmt_mount / mount / umount ----------
+//  fmt_mount / mount / umount 
 
 #[test]
 fn fmt_mount_uses_the_right_mkfs_command() {
@@ -272,7 +272,7 @@ fn umount_runs_umount() {
     assert_eq!(mock::commands(), vec!["umount /mnt/boot"]);
 }
 
-// ---------- umount_partitions ----------
+//  umount_partitions 
 
 const LSBLK_JSON: &str = r#"{
   "blockdevices": [
