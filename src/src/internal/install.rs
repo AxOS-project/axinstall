@@ -34,7 +34,7 @@ pub fn install(pkgs: Vec<String>, attempt_retries: bool) {
 /// - Starts with a 1 second delay, then doubles (1s, 2s, 4s, ...).
 /// - Logs a warning on each failed attempt (including non-zero exit status).
 /// - Returns the first successful result, or the final status/error if all attempts fail.
-fn retry<F>(mut attempts: u32, mut f: F) -> std::io::Result<std::process::ExitStatus>
+pub(crate) fn retry<F>(mut attempts: u32, mut f: F) -> std::io::Result<std::process::ExitStatus>
 where
     F: FnMut() -> std::io::Result<std::process::ExitStatus>,
 {
