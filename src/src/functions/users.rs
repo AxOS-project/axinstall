@@ -20,13 +20,22 @@ pub fn new_user(username: &str, hasroot: bool, password: &str, do_hash_pass: boo
         &_ => "bash",
     };
     install::install(vec![String::from(shell_to_install)], true);
-    let shell_path = match shell {
+    let requested_shell_path = match shell {
         "bash" => "/bin/bash",
         "csh" => "/usr/bin/csh",
         "fish" => "/usr/bin/fish",
         "tcsh" => "/usr/bin/tcsh",
         "zsh" => "/usr/bin/zsh",
         &_ => "/usr/bin/bash",
+    };
+    let shell_path = if install::has_local_repo() && !install::is_in_local_repo(shell_to_install) {
+        log::warn!(
+            "Shell '{}' is not in the local ISO repo; falling back to /bin/bash",
+            requested_shell_path
+        );
+        "/bin/bash"
+    } else {
+        requested_shell_path
     };
     exec_eval(
         exec_chroot(

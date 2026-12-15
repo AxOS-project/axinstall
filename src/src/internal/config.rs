@@ -128,7 +128,7 @@ pub fn read_config(configpath: PathBuf) {
     base::configure_chaotic_aur(config.chaotic_aur);
     base::setup_archlinux_keyring();
     if config.flatpak {
-        base::install_flatpak();
+        install(vec![String::from("flatpak")], false);
     }
     base::genfstab();
     println!();
@@ -214,8 +214,12 @@ pub fn read_config(configpath: PathBuf) {
     base::configure_chaotic_aur(config.chaotic_aur);
     println!();
     log::info!("Enabling nvidia : {}", config.nvidia);
-    if config.nvidia {
+    let nvidia_deferred =
+        config.nvidia && install::has_local_repo() && !install::is_in_local_repo("nvidia-dkms");
+    if config.nvidia && !nvidia_deferred {
         base::install_nvidia();
+    } else if nvidia_deferred {
+        log::info!("Nvidia packages not in local ISO repo; deferring to online phase");
     }
     log::info!("Enabling swap: {}M ", config.swap);
     if config.swap > 0 {
@@ -224,6 +228,44 @@ pub fn read_config(configpath: PathBuf) {
     log::info!("Extra packages : {:?}", config.extra_packages);
     let extra_packages: Vec<String> = config.extra_packages.clone();
     install(extra_packages, false);
+
+    // Phase 2: Online update, deferred packages, and system cleanup
+    println!();
+    println!("---------");
+    if base::has_network() {
+        log::info!("Network is available: running online update and deferred steps");
+        let updated = base::update_system();
+        let deferred = install::take_deferred_packages();
+        let installed_deferred = if !deferred.is_empty() {
+            log::info!("Installing deferred packages: {}", deferred.join(", "));
+            install::chroot_install(deferred)
+        } else {
+            false
+        };
+        if nvidia_deferred {
+            base::install_nvidia_online();
+        }
+        if config.flatpak {
+            base::add_flathub_remote();
+        }
+        if updated || installed_deferred {
+            base::regenerate_boot_config();
+        }
+    } else {
+        let deferred = install::take_deferred_packages();
+        if !deferred.is_empty() {
+            log::warn!(
+                "No network detected: skipping online update and deferred packages ({}). Local installation is complete and bootable.",
+                deferred.join(", ")
+            );
+        } else {
+            log::info!(
+                "No network detected: skipping online update. Local installation is complete and bootable."
+            );
+        }
+    }
+
+    base::clean_system();
     println!();
     println!("Installation finished! You may reboot now!")
 }
