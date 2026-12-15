@@ -37,11 +37,13 @@ pub struct MockGuard;
 impl Drop for MockGuard {
     fn drop(&mut self) {
         STATE.with(|s| *s.borrow_mut() = MockState::default());
+        crate::internal::install::reset_test_state();
     }
 }
 
 /// Enables the mock, using `root` as the fake filesystem root.
 pub fn start(root: PathBuf) -> MockGuard {
+    crate::internal::install::reset_test_state();
     STATE.with(|s| {
         let mut state = s.borrow_mut();
         *state = MockState::default();

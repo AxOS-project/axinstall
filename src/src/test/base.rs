@@ -450,3 +450,126 @@ fn install_with_retries_crashes_after_three_failures() {
     let attempts = mock::commands().iter().filter(|c| *c == "pacstrap /mnt vim").count();
     assert_eq!(attempts, 3);
 }
+
+// local repo fallbacks, SDDM autologin stripping, network update & cleanup
+
+#[test]
+fn copy_live_config_strips_sddm_autologin_section() {
+    let (_mock, root) = mock_root("copy_live_sddm_autologin");
+    write_in_root(
+        &root,
+        "/etc/sddm.conf.d/settings.conf",
+        "[Theme]\nCurrent=axos\n[Autologin]\nUser=liveuser\nSession=plasma\n[General]\nNumlock=on\n",
+    );
+    write_in_root(
+        &root,
+        "/etc/sddm.conf",
+        "[Autologin]\nUser=liveuser\n[Theme]\nCurrent=axos\n",
+    );
+
+    copy_live_config();
+
+    let settings = read_in_root(&root, "/mnt/etc/sddm.conf.d/settings.conf");
+    assert!(!settings.contains("Autologin"));
+    assert!(!settings.contains("liveuser"));
+    assert!(settings.contains("[Theme]\nCurrent=axos"));
+    assert!(settings.contains("[General]\nNumlock=on"));
+
+    let sddm = read_in_root(&root, "/mnt/etc/sddm.conf");
+    assert!(!sddm.contains("Autologin"));
+    assert!(sddm.contains("[Theme]\nCurrent=axos"));
+}
+
+#[test]
+fn install_base_packages_falls_back_to_linux_when_kernel_missing_from_local_repo() {
+    let (_mock, root) = mock_root("base_kernel_fallback");
+    write_in_root(
+        &root,
+        &format!("{}/axos-repo.db", crate::internal::install::LOCAL_REPO_DIR),
+        "",
+    );
+    mock::set_output("pacman -Slq", "base\nlinux\nlinux-headers\n");
+
+    install_base_packages(String::from("linux-zen"), false);
+
+    assert!(mock::ran(
+        "pacstrap -C /tmp/axinstall-offline-pacman.conf /mnt base linux linux-headers"
+    ));
+    let deferred = crate::internal::install::take_deferred_packages();
+    assert!(deferred.contains(&String::from("linux-zen")));
+    assert!(deferred.contains(&String::from("linux-zen-headers")));
+}
+
+#[test]
+fn install_nvidia_defers_when_missing_from_local_repo() {
+    let (_mock, root) = mock_root("nvidia_local_defer");
+    write_in_root(
+        &root,
+        &format!("{}/axos-repo.db", crate::internal::install::LOCAL_REPO_DIR),
+        "",
+    );
+    mock::set_output("pacman -Slq", "base\n");
+
+    install_nvidia();
+
+    assert!(!mock::ran("pacstrap"));
+    assert!(!mock::ran("chroot mkinitcpio"));
+}
+
+#[test]
+fn install_nvidia_online_configures_on_success_and_skips_on_failure() {
+    let (_mock, root) = mock_root("nvidia_online_ok");
+    install_nvidia_online();
+    assert!(mock::ran(
+        "chroot pacman -S --noconfirm --needed dkms nvidia-dkms nvidia-utils egl-wayland"
+    ));
+    assert!(read_in_root(&root, "/mnt/etc/default/grub").contains("nvidia-drm.modeset=1"));
+    assert!(mock::ran("chroot mkinitcpio -P"));
+
+    let (_mock2, root2) = mock_root("nvidia_online_fail");
+    mock::fail_on("chroot pacman");
+    install_nvidia_online();
+    assert!(!root2.join("mnt/etc/mkinitcpio.conf").exists());
+    assert!(!mock::ran("chroot mkinitcpio"));
+}
+
+#[test]
+fn has_network_checks_connectivity() {
+    let (_mock, _root) = mock_root("has_network");
+    assert!(has_network());
+    assert!(mock::ran("curl -fsI --connect-timeout 5 https://ping.archlinux.org"));
+
+    mock::fail_on("curl");
+    assert!(!has_network());
+}
+
+#[test]
+fn update_system_returns_status() {
+    let (_mock, _root) = mock_root("update_system");
+    assert!(update_system());
+    assert!(mock::ran("chroot pacman -Syu --noconfirm"));
+
+    mock::fail_on("chroot pacman -Syu");
+    assert!(!update_system());
+}
+
+#[test]
+fn clean_system_removes_orphans_clears_cache_and_temp_files() {
+    let (_mock, root) = mock_root("clean_system_orphans");
+    write_in_root(&root, "/tmp/axinstall-offline-pacman.conf", "tmp");
+    mock::set_output("bash -c arch-chroot /mnt pacman -Qtdq", "orphan1\norphan2\n");
+
+    clean_system();
+
+    assert!(mock::ran("chroot pacman -Rns --noconfirm orphan1 orphan2"));
+    assert!(mock::ran("chroot pacman -Scc --noconfirm"));
+    assert!(!root.join("tmp/axinstall-offline-pacman.conf").exists());
+}
+
+#[test]
+fn regenerate_boot_config_runs_mkinitcpio_and_grub_mkconfig() {
+    let (_mock, _root) = mock_root("regen_boot");
+    regenerate_boot_config();
+    assert!(mock::ran("chroot mkinitcpio -P"));
+    assert!(mock::ran("chroot grub-mkconfig -o /boot/grub/grub.cfg"));
+}

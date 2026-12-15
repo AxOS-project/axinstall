@@ -1,8 +1,7 @@
-use crate::internal::exec::exec;
+use crate::internal::exec::{exec, exec_output};
 use crate::internal::*;
 use std::collections::HashSet;
 use std::path::Path;
-use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
 pub const LOCAL_REPO_DIR: &str = "/run/archiso/bootmnt/axos-repo";
@@ -18,12 +17,26 @@ struct LocalRepo {
 static LOCAL_REPO: OnceLock<Option<LocalRepo>> = OnceLock::new();
 static DEFERRED_PKGS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 
+#[cfg(test)]
+std::thread_local! {
+    static TEST_LOCAL_REPO: std::cell::RefCell<Option<Option<LocalRepo>>> =
+        const { std::cell::RefCell::new(None) };
+    static TEST_DEFERRED_PKGS: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_test_state() {
+    TEST_LOCAL_REPO.with(|c| *c.borrow_mut() = None);
+    TEST_DEFERRED_PKGS.with(|c| c.borrow_mut().clear());
+}
+
 fn deferred_store() -> &'static Mutex<Vec<String>> {
     DEFERRED_PKGS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 /// Detects the pacman repository name from the `.db` file inside `repo_dir`.
-fn detect_repo_name(repo_dir: &Path) -> String {
+pub(crate) fn detect_repo_name(repo_dir: &Path) -> String {
     if let Ok(entries) = std::fs::read_dir(repo_dir) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -37,10 +50,11 @@ fn detect_repo_name(repo_dir: &Path) -> String {
 
 /// Initializes the local ISO repository configuration and caches its available package/group names.
 fn init_local_repo() -> Option<LocalRepo> {
-    let pacman_conf = if Path::new(ISO_OFFLINE_CONF).exists() {
+    let real_repo_dir = files::root_path(LOCAL_REPO_DIR);
+    let pacman_conf = if files::path_exists(ISO_OFFLINE_CONF) {
         ISO_OFFLINE_CONF.to_string()
-    } else if Path::new(LOCAL_REPO_DIR).is_dir() {
-        let repo_name = detect_repo_name(Path::new(LOCAL_REPO_DIR));
+    } else if Path::new(&real_repo_dir).is_dir() {
+        let repo_name = detect_repo_name(Path::new(&real_repo_dir));
         let conf_content = format!(
             "[options]\n\
              HoldPkg = pacman glibc\n\
@@ -51,7 +65,11 @@ fn init_local_repo() -> Option<LocalRepo> {
              [{repo_name}]\n\
              Server = file://{LOCAL_REPO_DIR}\n"
         );
-        if let Err(e) = std::fs::write(TEMP_OFFLINE_CONF, conf_content) {
+        let real_conf = files::root_path(TEMP_OFFLINE_CONF);
+        if let Some(parent) = Path::new(&real_conf).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(e) = std::fs::write(&real_conf, conf_content) {
             log::warn!("Failed to write {}: {}", TEMP_OFFLINE_CONF, e);
             return None;
         }
@@ -70,10 +88,17 @@ fn init_local_repo() -> Option<LocalRepo> {
     };
 
     // Sync the local file:// database into a temporary dbpath so we don't touch the live system's DB.
-    let _ = std::fs::create_dir_all(TEMP_OFFLINE_DB);
-    let sync_status = Command::new("pacman")
-        .args(["-Sy", "--config", &pacman_conf, "--dbpath", TEMP_OFFLINE_DB])
-        .status();
+    let _ = std::fs::create_dir_all(files::root_path(TEMP_OFFLINE_DB));
+    let sync_status = exec(
+        "pacman",
+        vec![
+            String::from("-Sy"),
+            String::from("--config"),
+            pacman_conf.clone(),
+            String::from("--dbpath"),
+            String::from(TEMP_OFFLINE_DB),
+        ],
+    );
     if !matches!(sync_status, Ok(s) if s.success()) {
         log::warn!("Failed to sync local ISO repository database; falling back to online pacstrap");
         return None;
@@ -82,16 +107,20 @@ fn init_local_repo() -> Option<LocalRepo> {
     let mut packages = HashSet::new();
     // Collect both package names (-Slq) and package group names (-Sgq) from the local repo.
     for flag in ["-Slq", "-Sgq"] {
-        if let Ok(output) = Command::new("pacman")
-            .args([flag, "--config", &pacman_conf, "--dbpath", TEMP_OFFLINE_DB])
-            .output()
-        {
-            if output.status.success() {
-                for line in String::from_utf8_lossy(&output.stdout).lines() {
-                    let pkg = line.trim();
-                    if !pkg.is_empty() {
-                        packages.insert(pkg.to_string());
-                    }
+        if let Ok(stdout) = exec_output(
+            "pacman",
+            vec![
+                String::from(flag),
+                String::from("--config"),
+                pacman_conf.clone(),
+                String::from("--dbpath"),
+                String::from(TEMP_OFFLINE_DB),
+            ],
+        ) {
+            for line in stdout.lines() {
+                let pkg = line.trim();
+                if !pkg.is_empty() {
+                    packages.insert(pkg.to_string());
                 }
             }
         }
@@ -107,24 +136,44 @@ fn init_local_repo() -> Option<LocalRepo> {
     })
 }
 
-fn get_local_repo() -> Option<&'static LocalRepo> {
-    LOCAL_REPO.get_or_init(init_local_repo).as_ref()
+fn with_local_repo<R>(f: impl FnOnce(Option<&LocalRepo>) -> R) -> R {
+    #[cfg(test)]
+    if crate::test::mock::is_enabled() {
+        return TEST_LOCAL_REPO.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(init_local_repo());
+            }
+            f(slot.as_ref().and_then(|opt| opt.as_ref()))
+        });
+    }
+    f(LOCAL_REPO.get_or_init(init_local_repo).as_ref())
 }
 
 /// Returns `true` if a local ISO package repository is available.
 pub fn has_local_repo() -> bool {
-    get_local_repo().is_some()
+    with_local_repo(|repo| repo.is_some())
 }
 
 /// Returns `true` if the given package or group exists in the local ISO repository.
 pub fn is_in_local_repo(pkg: &str) -> bool {
-    get_local_repo()
-        .map(|repo| repo.packages.contains(pkg))
-        .unwrap_or(false)
+    with_local_repo(|repo| repo.map(|r| r.packages.contains(pkg)).unwrap_or(false))
 }
 
 /// Queues packages to be installed during the online phase (if network is available).
 pub fn defer_packages(pkgs: Vec<String>) {
+    #[cfg(test)]
+    if crate::test::mock::is_enabled() {
+        TEST_DEFERRED_PKGS.with(|cell| {
+            let mut store = cell.borrow_mut();
+            for pkg in pkgs {
+                if !pkg.is_empty() && !store.contains(&pkg) {
+                    store.push(pkg);
+                }
+            }
+        });
+        return;
+    }
     let mut store = deferred_store().lock().unwrap();
     for pkg in pkgs {
         if !pkg.is_empty() && !store.contains(&pkg) {
@@ -135,14 +184,18 @@ pub fn defer_packages(pkgs: Vec<String>) {
 
 /// Takes and clears all packages queued for the online phase.
 pub fn take_deferred_packages() -> Vec<String> {
+    #[cfg(test)]
+    if crate::test::mock::is_enabled() {
+        return TEST_DEFERRED_PKGS.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
+    }
     let mut store = deferred_store().lock().unwrap();
     std::mem::take(&mut *store)
 }
 
 /// Removes temporary offline pacman config and database files from `/tmp`.
 pub fn cleanup_offline_files() {
-    let _ = std::fs::remove_file(TEMP_OFFLINE_CONF);
-    let _ = std::fs::remove_dir_all(TEMP_OFFLINE_DB);
+    let _ = std::fs::remove_file(files::root_path(TEMP_OFFLINE_CONF));
+    let _ = std::fs::remove_dir_all(files::root_path(TEMP_OFFLINE_DB));
 }
 
 /// Installs a list of packages into `/mnt` using `pacstrap`.
@@ -155,17 +208,23 @@ pub fn install(pkgs: Vec<String>, attempt_retries: bool) {
     if pkgs.is_empty() {
         return;
     }
-    if let Some(repo) = get_local_repo() {
-        let mut local_pkgs = Vec::new();
-        let mut missing_pkgs = Vec::new();
-        for pkg in pkgs {
-            if repo.packages.contains(&pkg) {
-                local_pkgs.push(pkg);
-            } else {
-                missing_pkgs.push(pkg);
-            }
-        }
 
+    let local_split = with_local_repo(|maybe_repo| {
+        maybe_repo.map(|repo| {
+            let mut local_pkgs = Vec::new();
+            let mut missing_pkgs = Vec::new();
+            for pkg in &pkgs {
+                if repo.packages.contains(pkg) {
+                    local_pkgs.push(pkg.clone());
+                } else {
+                    missing_pkgs.push(pkg.clone());
+                }
+            }
+            (repo.pacman_conf.clone(), local_pkgs, missing_pkgs)
+        })
+    });
+
+    if let Some((pacman_conf, local_pkgs, missing_pkgs)) = local_split {
         if !missing_pkgs.is_empty() {
             log::info!(
                 "Packages not in local ISO repo (deferred to online phase): {}",
@@ -180,7 +239,7 @@ pub fn install(pkgs: Vec<String>, attempt_retries: bool) {
 
         let mut local_args = vec![
             String::from("-C"),
-            repo.pacman_conf.clone(),
+            pacman_conf,
             String::from("/mnt"),
         ];
         local_args.extend(local_pkgs.iter().cloned());
