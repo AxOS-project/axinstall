@@ -139,3 +139,88 @@ fn read_config_legacy_explicit_location_and_desktop_variants() {
         assert!(mock::ran(expected_cmd), "missing `{expected_cmd}` for {desktop}");
     }
 }
+
+#[test]
+fn read_config_local_repo_online_runs_phase2_update_deferred_and_clean() {
+    let (_mock, root) = mock_root("config_local_online");
+    write_in_root(
+        &root,
+        &format!("{}/axos-repo.db", crate::internal::install::LOCAL_REPO_DIR),
+        "",
+    );
+    mock::set_output(
+        "pacman -Slq",
+        "base\nlinux\nlinux-headers\ngrub\nefibootmgr\nos-prober\nnetworkmanager\nbash\n",
+    );
+    let path = root.join("config.json");
+    std::fs::write(
+        &path,
+        r#"{
+          "partition": { "device": "sda", "mode": "Auto", "efi": true, "partitions": [] },
+          "bootloader": { "type": "grub-efi", "location": "/boot/efi" },
+          "locale": { "locale": ["en_US.UTF-8 UTF-8"], "keymap": "us", "timezone": "UTC" },
+          "networking": { "hostname": "box", "ipv6": false },
+          "users": [],
+          "rootpass": "",
+          "desktop": "none/diy",
+          "swap": 0,
+          "nvidia": true,
+          "extra_packages": ["discord"],
+          "kernel": "linux",
+          "flatpak": true
+        }"#,
+    )
+    .unwrap();
+
+    read_config(path);
+
+    // Phase 1 installed locally with -C
+    assert!(mock::ran("pacstrap -C /tmp/axinstall-offline-pacman.conf /mnt"));
+    // Phase 2 updated, installed deferred packages + nvidia + flathub, regenerated boot & cleaned
+    assert!(mock::ran("chroot pacman -Syu --noconfirm"));
+    assert!(mock::ran("chroot pacman -S --noconfirm --needed"));
+    assert!(mock::ran("chroot flatpak remote-add --if-not-exists flathub"));
+    assert!(mock::ran("chroot mkinitcpio -P"));
+    assert!(mock::ran("chroot pacman -Scc --noconfirm"));
+}
+
+#[test]
+fn read_config_local_repo_offline_skips_online_phase_and_cleans() {
+    let (_mock, root) = mock_root("config_local_offline");
+    write_in_root(
+        &root,
+        &format!("{}/axos-repo.db", crate::internal::install::LOCAL_REPO_DIR),
+        "",
+    );
+    mock::set_output(
+        "pacman -Slq",
+        "base\nlinux\nlinux-headers\ngrub\nefibootmgr\nos-prober\nnetworkmanager\n",
+    );
+    mock::fail_on("curl");
+
+    let path = root.join("config.json");
+    std::fs::write(
+        &path,
+        r#"{
+          "partition": { "device": "sda", "mode": "Auto", "efi": true, "partitions": [] },
+          "bootloader": { "type": "grub-efi", "location": "/boot/efi" },
+          "locale": { "locale": ["en_US.UTF-8 UTF-8"], "keymap": "us", "timezone": "UTC" },
+          "networking": { "hostname": "box", "ipv6": false },
+          "users": [],
+          "rootpass": "",
+          "desktop": "none/diy",
+          "swap": 0,
+          "nvidia": false,
+          "extra_packages": ["discord"],
+          "kernel": "linux",
+          "flatpak": false
+        }"#,
+    )
+    .unwrap();
+
+    read_config(path);
+
+    assert!(mock::ran("pacstrap -C /tmp/axinstall-offline-pacman.conf /mnt"));
+    assert!(!mock::ran("chroot pacman -Syu"));
+    assert!(mock::ran("chroot pacman -Scc --noconfirm"));
+}

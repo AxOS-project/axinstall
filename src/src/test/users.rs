@@ -114,3 +114,19 @@ fn root_pass_empty_locks_root() {
 
     assert_eq!(mock::commands(), vec!["chroot passwd -l root"]);
 }
+
+#[test]
+fn new_user_falls_back_to_bash_when_shell_missing_from_local_repo() {
+    let (_mock, root) = mock_root("user_shell_local_fallback");
+    write_in_root(
+        &root,
+        &format!("{}/axos-repo.db", crate::internal::install::LOCAL_REPO_DIR),
+        "",
+    );
+    mock::set_output("pacman -Slq", "base\nbash\n");
+
+    new_user("bob", false, "'hash'", false, "fish");
+
+    assert!(mock::ran("chroot useradd -m -s /bin/bash -p 'hash' bob"));
+    assert_eq!(crate::internal::install::take_deferred_packages(), vec!["fish"]);
+}
