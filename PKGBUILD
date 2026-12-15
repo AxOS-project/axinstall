@@ -1,6 +1,6 @@
 pkgname=axinstall-cli
-pkgver=1.29
-pkgrel=3
+pkgver=1.30
+pkgrel=1
 pkgdesc="AxOS installer backend"
 arch=('x86_64')
 license=('GPL')
