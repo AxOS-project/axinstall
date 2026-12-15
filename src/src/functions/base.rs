@@ -37,7 +37,7 @@ pub fn install_base_packages(kernel: String, secure_boot: bool) {
             "linux-headers"
         }
     };
-    install::install(vec![
+    let mut base_pkgs = vec![
         // Base Arch
         String::from("base"),
         String::from(kernel_to_install),
@@ -117,7 +117,21 @@ pub fn install_base_packages(kernel: String, secure_boot: bool) {
         String::from("sddm-theme-axos"),
         // MAC System
         String::from("apparmor"),
-    ], true);
+    ];
+
+    // If the requested kernel is not in the local ISO repo, also install default `linux`
+    // locally so the system is guaranteed bootable offline; the requested kernel will be
+    // deferred and installed in Phase 2 when network is available.
+    if install::has_local_repo() && !install::is_in_local_repo(kernel_to_install) {
+        warn!(
+            "Kernel '{}' is not in the local ISO repo; installing 'linux' locally as a bootable fallback",
+            kernel_to_install
+        );
+        base_pkgs.push(String::from("linux"));
+        base_pkgs.push(String::from("linux-headers"));
+    }
+
+    install::install(base_pkgs, true);
     if secure_boot {
         let secure_boot_pkgs = ["shim", "mokutil", "axos-secureboot"];
         install::install(secure_boot_pkgs.iter().map(|s| s.to_string()).collect(), true);
@@ -160,11 +174,15 @@ pub fn setup_archlinux_keyring() {
     );
 }
 
-/// ### Function to add the Flathub remote for Flatpak.
-/// This is not available in axinstall GUI because I don't like flatpak
+/// ### Install Flatpak package and add the Flathub remote.
 pub fn install_flatpak() {
     install(vec![String::from("flatpak")], false);
-    exec_eval(
+    add_flathub_remote();
+}
+
+/// Adds the Flathub remote for Flatpak inside `/mnt` (requires network, non-fatal).
+pub fn add_flathub_remote() {
+    soft_exec_eval(
         exec_chroot(
             "flatpak",
             vec![
@@ -342,9 +360,11 @@ pub fn copy_live_config() {
             "/etc/sddm.conf.d/settings.conf",
             "/mnt/etc/sddm.conf.d/settings.conf",
         );
+        strip_sddm_autologin("/mnt/etc/sddm.conf.d/settings.conf");
     }
     if files::path_exists("/etc/sddm.conf") {
         files::copy_file("/etc/sddm.conf", "/mnt/etc/sddm.conf");
+        strip_sddm_autologin("/mnt/etc/sddm.conf");
     }
     if files::path_exists("/etc/NetworkManager/system-connections") {
         let _ = files::copy_dir(
@@ -354,15 +374,152 @@ pub fn copy_live_config() {
     }
 }
 
+/// Removes any `[Autologin]` section from an SDDM config file so live-ISO autologin is never copied.
+fn strip_sddm_autologin(path: &str) {
+    let real_path = files::root_path(path);
+    if let Ok(content) = std::fs::read_to_string(&real_path) {
+        let mut out = Vec::new();
+        let mut in_autologin = false;
+        let mut removed = false;
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                in_autologin = trimmed.eq_ignore_ascii_case("[Autologin]");
+                if in_autologin {
+                    removed = true;
+                    continue;
+                }
+            }
+            if !in_autologin {
+                out.push(line);
+            }
+        }
+        if removed {
+            let _ = std::fs::write(&real_path, out.join("\n") + "\n");
+        }
+    }
+}
+
+/// Checks whether network connectivity is available using a short-timeout HTTP check.
+pub fn has_network() -> bool {
+    let result = exec(
+        "curl",
+        vec![
+            String::from("-fsI"),
+            String::from("--connect-timeout"),
+            String::from("5"),
+            String::from("https://ping.archlinux.org"),
+        ],
+    );
+    matches!(result, Ok(status) if status.success())
+}
+
+/// Updates all installed packages inside `/mnt` (`pacman -Syu --noconfirm`).
+/// Non-fatal so a network drop during update leaves the locally installed system bootable.
+pub fn update_system() -> bool {
+    log::info!("Network detected: updating all packages in target system...");
+    let result = exec_chroot(
+        "pacman",
+        vec![String::from("-Syu"), String::from("--noconfirm")],
+    );
+    match &result {
+        Ok(status) if status.success() => {
+            log::info!("System packages updated successfully.");
+            true
+        }
+        _ => {
+            soft_exec_eval(result, "Update system packages (pacman -Syu)");
+            false
+        }
+    }
+}
+
+/// Cleans orphaned packages, clears the pacman package cache in `/mnt`,
+/// and removes temporary offline installer files.
+pub fn clean_system() {
+    log::info!("Cleaning target system...");
+
+    // Remove orphaned packages if any exist.
+    if let Ok(orphans_raw) = exec_output(
+        "bash",
+        vec![
+            String::from("-c"),
+            String::from("arch-chroot /mnt pacman -Qtdq 2>/dev/null || true"),
+        ],
+    ) {
+        let orphans: Vec<String> = orphans_raw
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        if !orphans.is_empty() {
+            log::info!("Removing orphaned packages: {}", orphans.join(", "));
+            let mut args = vec![String::from("-Rns"), String::from("--noconfirm")];
+            args.extend(orphans);
+            soft_exec_eval(exec_chroot("pacman", args), "Remove orphaned packages");
+        }
+    }
+
+    // Clear pacman package cache inside /mnt.
+    soft_exec_eval(
+        exec_chroot(
+            "pacman",
+            vec![String::from("-Scc"), String::from("--noconfirm")],
+        ),
+        "Clear pacman package cache",
+    );
+
+    // Clean up temporary offline repo config/db in /tmp.
+    install::cleanup_offline_files();
+}
+
+/// Regenerates initramfs and GRUB config inside `/mnt` (non-fatal, used after online kernel/driver updates).
+pub fn regenerate_boot_config() {
+    soft_exec_eval(
+        exec_chroot("mkinitcpio", vec![String::from("-P")]),
+        "Regenerate initramfs",
+    );
+    soft_exec_eval(
+        exec_chroot(
+            "grub-mkconfig",
+            vec![String::from("-o"), String::from("/boot/grub/grub.cfg")],
+        ),
+        "Regenerate grub.cfg",
+    );
+}
+
 /// Will install basic NVIDIA packages, and then patch the grub and initcpio config to accept nvidia GPUs it's modules.
 pub fn install_nvidia() {
-    install(vec![
+    let nvidia_pkgs = vec![
         String::from("dkms"),
         String::from("nvidia-dkms"),
         String::from("nvidia-utils"),
         String::from("egl-wayland"),
-    ], true);
+    ];
 
+    if install::has_local_repo() && !install::is_in_local_repo("nvidia-dkms") {
+        warn!("nvidia-dkms is not in the local ISO repo; deferring Nvidia setup to online phase");
+        return;
+    }
+
+    install(nvidia_pkgs, true);
+    configure_nvidia();
+}
+
+/// Installs and configures NVIDIA drivers inside `/mnt` during the online phase (non-fatal).
+pub fn install_nvidia_online() {
+    let nvidia_pkgs = vec![
+        String::from("dkms"),
+        String::from("nvidia-dkms"),
+        String::from("nvidia-utils"),
+        String::from("egl-wayland"),
+    ];
+    if install::chroot_install(nvidia_pkgs) {
+        configure_nvidia();
+    }
+}
+
+fn configure_nvidia() {
     // Apply nvidia module in grub
     files::update_grub_cmdline("nvidia-drm.modeset", "nvidia-drm.modeset=1");
 
